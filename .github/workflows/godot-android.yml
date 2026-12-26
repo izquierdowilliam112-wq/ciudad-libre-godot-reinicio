@@ -26,7 +26,7 @@ jobs:
           for n in os.listdir(src): shutil.move(os.path.join(src,n),dst)
           PY
           godot --version
-      - name: Install Android SDK/JDK
+      - name: Install Android SDK/JDK including required NDK and CMake
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -41,16 +41,15 @@ jobs:
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0' 'cmake;3.10.2.4988404' 'ndk;23.2.8568313'
           mkdir -p "$HOME/.config/godot" "$HOME/.android"
-          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"\n' "$ANDROID_HOME" > "$HOME/.config/godot/editor_settings-4.tres"
           keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US' -noprompt
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"\nexport/android/debug_keystore = "%s/.android/debug.keystore"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_password = "android"\n' "$ANDROID_HOME" "$HOME" > "$HOME/.config/godot/editor_settings-4.tres"
       - name: Import project
         run: godot --headless --editor --path . --import
-      - name: Create preset and export APK
+      - name: Generate Android preset, export, verify APK
         run: |
           set -euxo pipefail
-          # Correct malformed repository path: export_presets.cfg must be a file, not directory.
           rm -rf export_presets.cfg
           cat > export_presets.cfg <<'PRESET'
           [preset.0]
@@ -92,7 +91,7 @@ jobs:
               assert any(n.endswith('.so') for n in names)
           print('APK verified:',os.path.getsize(p),'bytes; SHA-256:',hashlib.sha256(open(p,'rb').read()).hexdigest())
           PY
-      - name: Publish APK as a separate GitHub release (only after export succeeds)
+      - name: Release verified APK separately
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-v0.1.0
