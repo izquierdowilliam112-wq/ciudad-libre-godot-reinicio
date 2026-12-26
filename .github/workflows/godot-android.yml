@@ -4,13 +4,13 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write
 jobs:
   export:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install Godot and official export templates
+      - name: Install Godot 4.3 and export templates
         run: |
           set -euxo pipefail
           V=4.3
@@ -26,7 +26,7 @@ jobs:
           for n in os.listdir(src): shutil.move(os.path.join(src,n),dst)
           PY
           godot --version
-      - name: Install Android SDK and accept Google licenses
+      - name: Install Android SDK/JDK
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -45,10 +45,13 @@ jobs:
           mkdir -p "$HOME/.config/godot" "$HOME/.android"
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "/usr/lib/jvm/java-17-openjdk-amd64"\n' "$ANDROID_HOME" > "$HOME/.config/godot/editor_settings-4.tres"
           keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US' -noprompt
-      - name: Import and validate project
+      - name: Import project
         run: godot --headless --editor --path . --import
-      - name: Create Android preset and export debug APK
+      - name: Create preset and export APK
         run: |
+          set -euxo pipefail
+          # Correct malformed repository path: export_presets.cfg must be a file, not directory.
+          rm -rf export_presets.cfg
           cat > export_presets.cfg <<'PRESET'
           [preset.0]
           name="Android"
@@ -79,9 +82,24 @@ jobs:
           PRESET
           mkdir -p build
           godot --headless --path . --export-debug Android build/ciudad-libre-debug.apk
-          python3 -c "import zipfile;z=zipfile.ZipFile('build/ciudad-libre-debug.apk');assert z.testzip() is None;assert any(n.endswith('.so') for n in z.namelist());print('APK archive verified')"
-      - uses: actions/upload-artifact@v4
+          python3 - <<'PY'
+          import zipfile,os,hashlib
+          p='build/ciudad-libre-debug.apk'
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              names=z.namelist()
+              assert 'AndroidManifest.xml' in names
+              assert any(n.endswith('.so') for n in names)
+          print('APK verified:',os.path.getsize(p),'bytes; SHA-256:',hashlib.sha256(open(p,'rb').read()).hexdigest())
+          PY
+      - name: Publish APK as a separate GitHub release (only after export succeeds)
+        uses: softprops/action-gh-release@v2
         with:
-          name: ciudad-libre-android-debug
-          path: build/ciudad-libre-debug.apk
-          if-no-files-found: error
+          tag_name: android-v0.1.0
+          name: Ciudad Libre Android v0.1.0 (debug)
+          prerelease: true
+          draft: false
+          generate_release_notes: false
+          files: build/ciudad-libre-debug.apk
+          body: |
+            Godot 4.3 Android debug build from this commit. Starter prototype; not a polished game release.
